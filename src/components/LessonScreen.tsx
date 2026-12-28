@@ -10,12 +10,23 @@ import {
   X,
 } from 'lucide-react';
 import type { AnalyzeCommandResponse, CommandDraft, CommandProgress } from '../types';
+import { apiUrl } from '../config/api';
 import { getLastTenPasses } from '../utils/storage';
 
 const MAX_VIDEO_BYTES = 18 * 1024 * 1024;
 const ALLOWED_MIMES = ['video/mp4', 'video/webm', 'video/quicktime'];
 const LESSON_IMG_SIT = '/src/assets/images/sit_framing_guide_1798346369072.jpg';
 const LESSON_IMG_GENERAL = '/src/assets/images/sit_camera_angle_1798346368321.jpg';
+
+function resolveVideoMimeType(file: File): string {
+  const reported = file.type.split(';')[0].trim().toLowerCase();
+  if (ALLOWED_MIMES.includes(reported)) return reported;
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.mp4') || lowerName.endsWith('.m4v')) return 'video/mp4';
+  if (lowerName.endsWith('.webm')) return 'video/webm';
+  if (lowerName.endsWith('.mov')) return 'video/quicktime';
+  return reported;
+}
 
 function pickSupportedRecorderMime(): string {
   const candidates = [
@@ -60,6 +71,8 @@ export function LessonScreen({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isChecking, setIsChecking] = useState(false);
+  const [checkPhase, setCheckPhase] = useState<'idle' | 'waking' | 'checking'>('idle');
+  const [timedOut, setTimedOut] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   // Camera recording state
@@ -74,6 +87,7 @@ export function LessonScreen({
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraCaptureInputRef = useRef<HTMLInputElement | null>(null);
 
   const dayIndex = Math.max(0, Math.min(9, progress.currentDay - 1));
   const dayPlan = command.days[dayIndex];
@@ -111,6 +125,7 @@ export function LessonScreen({
     setPreviewUrl(null);
     setSelectedFile(null);
     setErrorText(null);
+    setTimedOut(false);
     setCameraError(null);
     setShowCaptureSheet(false);
   }
@@ -133,8 +148,8 @@ export function LessonScreen({
 
   function attachFile(file: File) {
     setErrorText(null);
-    const baseMime = file.type.split(';')[0].trim().toLowerCase();
-    if (!ALLOWED_MIMES.includes(baseMime)) {
+    const resolvedMime = resolveVideoMimeType(file);
+    if (!ALLOWED_MIMES.includes(resolvedMime)) {
       setErrorText('Please choose an MP4, WebM, or MOV video.');
       return;
     }
@@ -146,14 +161,21 @@ export function LessonScreen({
       setErrorText('That video is too large. Please keep clips around 15–30 seconds.');
       return;
     }
+    const normalizedFile =
+      file.type.split(';')[0].trim().toLowerCase() === resolvedMime
+        ? file
+        : new File([file], file.name || `${command.slug}-${Date.now()}.mp4`, {
+            type: resolvedMime,
+          });
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setSelectedFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    setSelectedFile(normalizedFile);
+    setPreviewUrl(URL.createObjectURL(normalizedFile));
   }
 
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (file) attachFile(file);
+    e.target.value = '';
   }
 
   async function startCamera() {
@@ -228,21 +250,68 @@ export function LessonScreen({
     }
   }
 
+  async function waitForServerReady(maxWaitMs = 90_000): Promise<void> {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+      const remaining = deadline - Date.now();
+      const attemptTimeout = Math.min(10_000, remaining);
+      if (attemptTimeout <= 0) break;
+
+      const controller = new AbortController();
+      const attemptTimer = window.setTimeout(() => controller.abort(), attemptTimeout);
+      try {
+        const res = await fetch(apiUrl('/api/health'), {
+          method: 'GET',
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+        if (res.ok) return;
+      } catch {
+        // Retry until the 90s deadline expires
+      } finally {
+        window.clearTimeout(attemptTimer);
+      }
+
+      const sleepMs = Math.min(2_000, Math.max(0, deadline - Date.now()));
+      if (sleepMs > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, sleepMs));
+      }
+    }
+
+    throw Object.assign(
+      new Error('Coach took too long to wake up. Please tap Retry to try again.'),
+      { isTimeout: true }
+    );
+  }
+
   async function submitVideoForCheck() {
     if (!selectedFile) return;
     setIsChecking(true);
+    setCheckPhase('waking');
+    setTimedOut(false);
     setErrorText(null);
 
+    let uploadTimeoutId: number | null = null;
+
     try {
+      // Step 1: Wait for /api/health to succeed (up to 90s, retrying on failure)
+      await waitForServerReady(90_000);
+
+      // Step 2: Upload video with a separate 120s client timeout
+      setCheckPhase('checking');
+      const controller = new AbortController();
+      uploadTimeoutId = window.setTimeout(() => controller.abort(), 120_000);
+
       const formData = new FormData();
       formData.append('video', selectedFile);
       formData.append('consent', 'true');
       formData.append('commandId', String(command.id));
       formData.append('day', String(progress.currentDay));
 
-      const res = await fetch('/api/analyze-command', {
+      const res = await fetch(apiUrl('/api/analyze-command'), {
         method: 'POST',
         body: formData,
+        signal: controller.signal,
       });
 
       const payload = (await res.json().catch(() => ({}))) as AnalyzeCommandResponse & {
@@ -259,8 +328,27 @@ export function LessonScreen({
       setShowCaptureSheet(false);
       onResult(payload);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      const flaggedTimeout =
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        Boolean((err as { isTimeout?: boolean } | null)?.isTimeout);
+
+      if (flaggedTimeout) {
+        setTimedOut(true);
+        setErrorText(
+          err instanceof DOMException
+            ? 'Checking your video took too long (over 120 seconds). Please tap Retry to try again.'
+            : err instanceof Error
+              ? err.message
+              : 'The request timed out. Please tap Retry to try again.'
+        );
+      } else if (err instanceof TypeError) {
+        setErrorText('Could not reach the PawPath server. Check your internet connection and try again.');
+      } else {
+        setErrorText(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      }
     } finally {
+      if (uploadTimeoutId !== null) window.clearTimeout(uploadTimeoutId);
+      setCheckPhase('idle');
       setIsChecking(false);
     }
   }
@@ -522,6 +610,13 @@ export function LessonScreen({
                     className="w-full h-full object-contain"
                   />
                 </div>
+                {isChecking && checkPhase !== 'idle' && (
+                  <p className="text-xs text-[#0F5C52] font-medium text-center leading-relaxed">
+                    {checkPhase === 'waking'
+                      ? 'Coach is waking up...'
+                      : 'Checking your video...'}
+                  </p>
+                )}
                 {errorText && (
                   <p className="text-xs text-[#DC2626] leading-relaxed">{errorText}</p>
                 )}
@@ -533,6 +628,7 @@ export function LessonScreen({
                       if (previewUrl) URL.revokeObjectURL(previewUrl);
                       setPreviewUrl(null);
                       setSelectedFile(null);
+                      setTimedOut(false);
                       setErrorText(null);
                     }}
                     className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-[#EEF1F0] text-[#181A1D] text-sm font-medium hover:bg-[#E2E6E4] disabled:opacity-40 transition-colors cursor-pointer"
@@ -548,8 +644,10 @@ export function LessonScreen({
                     {isChecking ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                        Checking...
+                        {checkPhase === 'waking' ? 'Waking up...' : 'Checking...'}
                       </>
+                    ) : timedOut ? (
+                      'Retry'
                     ) : (
                       'Check video'
                     )}
@@ -605,13 +703,25 @@ export function LessonScreen({
                   <Camera className="w-4 h-4" aria-hidden="true" />
                   Use camera
                 </button>
+                <label className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-[#E8F1EF] hover:bg-[#DCE9E6] text-[#0F5C52] text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer">
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                  Record with phone camera
+                  <input
+                    ref={cameraCaptureInputRef}
+                    type="file"
+                    accept="video/*"
+                    capture="environment"
+                    onChange={handleFileChange}
+                    className="sr-only"
+                  />
+                </label>
                 <label className="w-full min-h-[54px] px-5 py-3.5 rounded-2xl bg-[#EEF1F0] hover:bg-[#E2E6E4] text-[#181A1D] text-sm font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer">
                   <Upload className="w-4 h-4" aria-hidden="true" />
                   Choose a video
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="video/mp4,video/webm,video/quicktime"
+                    accept="video/mp4,video/webm,video/quicktime,video/*"
                     onChange={handleFileChange}
                     className="sr-only"
                   />

@@ -21,6 +21,48 @@ const ALLOWED_VIDEO_MIMES = new Set([
 const SAFETY_REFERRAL_NOTICE =
   'Please stop this lesson right away. If your dog shows aggression, biting, fear, or distress, talk to a certified force-free dog trainer or a veterinarian before continuing.';
 
+function buildAllowedCorsOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'http://localhost:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
+  ]);
+
+  const candidates: string[] = [];
+  if (process.env.APP_URL?.trim()) {
+    candidates.push(process.env.APP_URL.trim());
+  }
+  if (process.env.CORS_ALLOWED_ORIGINS?.trim()) {
+    for (const part of process.env.CORS_ALLOWED_ORIGINS.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) candidates.push(trimmed);
+    }
+  }
+
+  for (const raw of candidates) {
+    try {
+      const parsed = new URL(raw);
+      if (
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'http:' ||
+        parsed.protocol === 'capacitor:'
+      ) {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin entries
+    }
+  }
+
+  return origins;
+}
+
+const ALLOWED_CORS_ORIGINS = buildAllowedCorsOrigins();
+
 const COMMAND_CRITERIA_ALLOWLIST: Record<number, { name: string; passCriteria: string }> = {
   1: { name: 'Name', passCriteria: 'Dog turns head toward owner promptly after hearing their name once and makes brief soft eye contact.' },
   2: { name: 'Sit', passCriteria: 'Dog lowers hindquarters fully onto the floor with front legs straight and holds calmly for at least 1 second.' },
@@ -46,7 +88,7 @@ const COMMAND_CRITERIA_ALLOWLIST: Record<number, { name: string; passCriteria: s
 
 const DEFAULT_OPENROUTER_VIDEO_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 const OPENROUTER_CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
-const OPENROUTER_TIMEOUT_MS = 55_000;
+const OPENROUTER_TIMEOUT_MS = 85_000;
 
 type VideoAiProvider = 'openrouter' | 'gemini';
 
@@ -500,9 +542,24 @@ async function handleAnalyzeVideo(req: Request, res: Response) {
 async function startServer() {
   const app = express();
 
-  app.use((_req: Request, res: Response, next: NextFunction) => {
+  app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+      res.setHeader('Access-Control-Max-Age', '86400');
+    }
+
+    if (req.method === 'OPTIONS' && req.path.startsWith('/api/')) {
+      res.status(204).end();
+      return;
+    }
+
     next();
   });
 

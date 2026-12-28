@@ -17,6 +17,7 @@ import {
   saveAppState,
 } from './utils/storage';
 import type { AnalyzeCommandResponse, AppState, QuizAnswers } from './types';
+import { apiUrl } from './config/api';
 
 type Screen = 'quiz' | 'dogProfile' | 'ready' | 'roadmap' | 'lesson' | 'result';
 
@@ -32,6 +33,25 @@ export default function App() {
   useEffect(() => {
     saveAppState(appState);
   }, [appState]);
+
+  useEffect(() => {
+    const pingHealth = () => {
+      fetch(apiUrl('/api/health'), { method: 'GET' }).catch(() => {});
+    };
+
+    pingHealth();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pingHealth();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const activeCommand =
     COMMAND_DRAFTS.find((c) => c.id === activeCommandId) ?? COMMAND_DRAFTS[0];
