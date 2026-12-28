@@ -1,0 +1,223 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html,
+  body,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+@keyframes map-bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.animate-map-bounce {
+  animation: map-bounce 1.85s ease-in-out infinite;
+}
+
+@keyframes map-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+.animate-map-ripple {
+  animation: map-ripple 2s ease-out infinite;
+}
+
+@keyframes gift-wiggle {
+  0%, 82%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  86% {
+    transform: rotate(-7deg) scale(1.06);
+  }
+  90% {
+    transform: rotate(7deg) scale(1.08);
+  }
+  94% {
+    transform: rotate(-4deg) scale(1.04);
+  }
+}
+
+.animate-gift-wiggle {
+  animation: gift-wiggle 2.4s ease-in-out infinite;
+}
+
+@keyframes lock-break {
+  0% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  30% {
+    transform: scale(1.22) rotate(-14deg);
+    opacity: 1;
+  }
+  65% {
+    transform: scale(1.38) rotate(12deg);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(0.4) rotate(28deg);
+    opacity: 0;
+  }
+}
+
+.animate-lock-break {
+  animation: lock-break 0.65s ease-out forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--dx, 0px), var(--dy, 120px), 0) rotate(var(--rot, 360deg)) scale(0.8);
+    opacity: 0;
+  }
+}
+
+.animate-confetti {
+  animation: confetti-fall 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tail-wag {
+  0%, 100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(22deg);
+  }
+}
+
+.animate-tail-wag {
+  animation: tail-wag 0.42s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 95% 88%;
+}
+
+@keyframes fairy-twinkle {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.52;
+  }
+}
+
+.animate-fairy-twinkle {
+  animation: fairy-twinkle 2.4s ease-in-out infinite;
+}
+
+@keyframes snow-fall {
+  0% {
+    transform: translate3d(0, -16px, 0);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--snow-opacity, 0.85);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 14px), 52vh, 0);
+  }
+  90% {
+    opacity: var(--snow-opacity, 0.85);
+  }
+  100% {
+    transform: translate3d(calc(var(--snow-drift, 14px) * -0.4), 104vh, 0);
+    opacity: 0;
+  }
+}
+
+.animate-snow-fall {
+  animation: snow-fall var(--snow-duration, 9s) linear var(--snow-delay, 0s) infinite;
+}
+
+@keyframes gold-shimmer {
+  0% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: -48;
+  }
+}
+
+.animate-gold-shimmer {
+  animation: gold-shimmer 2.2s linear infinite;
+}
+
+.wood-plaque-surface {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 224, 178, 0.04) 0px,
+      rgba(255, 224, 178, 0.04) 1px,
+      transparent 1px,
+      transparent 11px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.09) 0px,
+      rgba(0, 0, 0, 0.09) 2px,
+      transparent 2px,
+      transparent 9px
+    ),
+    linear-gradient(180deg, #7A4824 0%, #583116 55%, #3F210D 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .winter-snow-overlay {
+    display: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
